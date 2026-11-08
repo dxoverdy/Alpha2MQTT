@@ -365,3 +365,7 @@ FodyWeavers.xsd
 .pio/
 .DS_Store
 include/secrets.h
+.vscode/launch.json
+.vscode/c_cpp_properties.json
+.vscode/.browse.c_cpp.db*
+.vscode/ipch

@@ -25,7 +25,9 @@ It allows full remote control of the inverter (i.e. forcibly charge the battery 
 
 Communication with Alpha2MQTT is via MQTT and can be driven by home integration solutions such as [Home Assistant](https://www.home-assistant.io/), [Node-Red](https://nodered.org/) and anything else which is MQTT compatible.
 
-It's designed to run on an ESP8266 or ESP32 microcontroller (it was developed on a Wemos D1 mini) with a TTL to RS485 module such as the MAX3485.
+It runs on an ESP32 microcontroller with a TTL to RS485 module such as the MAX3485, and an optional 1.3" SH1106 128x64 OLED.  Firmware is built with [PlatformIO](https://platformio.org/) and, after the first USB flash, updated over WiFi - no more trailing a cable out to the inverter.
+
+> **Version 2 is in development.**  It drops ESP8266 support, moves to PlatformIO, and adds over-the-air updates.  MQTT topics and payloads are being revised and **are not compatible with v1.x** - see [What's changed in v2](#whats-changed-in-v2).  The last ESP8266 release is v1.27 on the `master` branch history.
 
 Alpha2MQTT honours 1.23 AlphaESS Modbus documentation:
 
@@ -38,6 +40,24 @@ Alpha2MQTT honours 1.23 AlphaESS Modbus documentation:
 
 It is only available in German however Google offers PDF translation which I have used to good effect for English.
 
+
+## What's changed in v2
+Phase 1 (ESP32 conversion and critical fixes):
+- ESP32 only.  All ESP8266 code, pins and libraries removed.  Built with PlatformIO.
+- Over-the-air firmware updates (ArduinoOTA), available even when the inverter or MQTT broker can't be reached.  A safe mode starts WiFi + OTA only if the firmware crashes repeatedly at boot.
+- Credentials moved to `include/secrets.h` (git-ignored).  Settings in `include/config.h`, GPIOs in `include/pins.h`.
+- Network hostname is now set correctly (it previously showed as `esp32-xxxxxx`), and the device is reachable as `Alpha2MQTT.local`.
+- SH1106G 128x64 display support with a larger layout; the screen now shows Charge / Discharge / Hold correctly while dispatching.
+- Nothing blocks forever: WiFi, MQTT and the baud rate search all retry in the background.
+- Fixed several buffer overflows that a malformed MQTT request or a corrupt inverter reply could trigger, timers that misfired near the 49.7 day `millis()` rollover, and the forced restart calculation.
+- Fixed system fault bits 13-16 being reported against the wrong description on AL-prefixed systems, and dispatch SOC being reported as garbage.
+- New `Alpha2MQTT/status` topic: `online` / `offline` (retained, via MQTT last will) / `updating`.
+- Payloads are now compact JSON (no whitespace) and the `"end": "true"` field has been removed from responses.
+- Every schedule now publishes immediately once the inverter is found, rather than after one full interval (the daily schedule used to wait 24 hours after a reboot).
+- Requests are validated, and a rejected request explains why in `failureDetail`.
+
+## Availability
+Alpha2MQTT publishes its state to `Alpha2MQTT/status` (retained): `online` when connected, `updating` while receiving a firmware update, and `offline` (set by the broker via MQTT last will) if it drops off the network.
 
 ## States
 To receive information from any of the repeating schedules, subscribe your MQTT client to:
@@ -117,15 +137,13 @@ Total PV Energy Generated (kWh)
 Total PV Energy Consumed (kWh)
 ```
 
-You can customise the schedules by modifying Alpha2MQTT.ino.  Search for 'Schedules' and add or remove registers as you see fit from each schedule.  The list of supported registers begins on line 85 in Definitions.h.  A register name which contains _R_ is read only, one which contains _RW_ is read/write, and one which contains _W_ is write only.
+You can customise the schedules by editing `src/Schedules.cpp` and adding or removing registers from each list.  The supported registers are listed in `src/Definitions.h`.  A register name which contains _R_ is read only, one which contains _RW_ is read/write, and one which contains _W_ is write only.
 
-An example response for any subscribed state is a JSON of name/value pairs which are separated by commas, for example:
+An example response for any subscribed state is a compact JSON object of name/value pairs, for example:
 ```
-{
-    "REG_BATTERY_HOME_R_BATTERY_POWER": 2845,
-    "REG_INVERTER_HOME_R_VOLTAGE_L1": 238.4
-}
+{"REG_BATTERY_HOME_R_BATTERY_POWER":2845,"REG_INVERTER_HOME_R_VOLTAGE_L1":238.4}
 ```
+If the inverter stops answering part way through, the readings gathered so far are still published.
 
 ## Advanced Read Registers
 Appreciating that some people may want to take inverter values in raw form with extra information, Alpha2MQTT supports request and responses for individual registers.  It does this by offering two ways, handled and raw.  A handled register and raw register is essentially the same request to the inverter, however when requesting via the handled route, checks, calculations and balances are done in Alpha2MQTT and the response includes both raw and formatted (as per Modbus documentation) data and information.  For example, where the Modbus documentation indicated a number should undergo manipulation to return something of value, i.e. frequency which needs to be multiplied by 0.01 to return Hz, then a handled read request will return the raw data, as well as the formatted data which underwent calculations.  A handled request for the EMS serial number (ALxxxxxxxxxxxxxxx) will return just that, rather than a series of numbers which need manipulation by you.
@@ -143,7 +161,7 @@ With the following JSON
 }
 ```
 where
-registerAddress is the hex address of the register as per the documentation, and where the register is a handled register in Definitions.h
+registerAddress is the hex address of the register as per the documentation, and where the register is a handled register in `src/Definitions.h`
 
 Alpha2MQTT will do the rest and will return the response via the following topic which you can subscribe to:
 ```
@@ -161,10 +179,11 @@ An example response for the above request could be:
     "dataValue": 123515,
     "formattedDataValue": 12351.50,
     "rawDataSize": 4,
-    "rawData": [0,1,226,123],
-    "end": "true"
+    "rawData": [0,1,226,123]
 }
 ```
+
+* If a request is rejected, `responseStatus` is `invalidMQTTPayload` and `failureDetail` says why, e.g. `"registerAddress must be a hex string such as \"0x0102\""`.
 
 * If the register returns a character dataType then dataValue and formattedDataValue will be in double quotes.
 
@@ -216,8 +235,7 @@ An example response for the above request could be:
     "registerAddress": "0x0743",
     "functionCode": 3,
     "rawDataSize": 16,
-    "rawData": [65,76,55,48,48,49,48,50,49,48,54,48,51,50,49,0],
-    "end": "true"
+    "rawData": [65,76,55,48,48,49,48,50,49,48,54,48,51,50,49,0]
 }
 ```
 
@@ -307,8 +325,7 @@ An example response for the above request could be:
     "registerAddress": "0x0881",
     "functionCode": 16,
     "rawDataSize": 4,
-    "rawData": [8,129,0,2],
-    "end": "true"
+    "rawData": [8,129,0,2]
 }
 ```
 In raw data, the Alpha documentation says byte one is the high byte of the register address, byte two is the low byte of the register address, byte three is the high byte of the number of registers and byte four is the low byte of the number of registers.  As this was a four byte register, in reality this is a double register, hence 2 in the last byte.
@@ -364,8 +381,7 @@ If the request and response was successful, but the inverter failed to carry out
 {
     "responseStatus": "slaveError",
     "functionCode": 16,
-    "slaveErrorCode": 321
-    "end": "true"
+    "slaveErrorCode": 3
 }
 ```
 where
@@ -496,54 +512,41 @@ failureDetail will document at what point in the dispatch process the failure oc
 
 
 ## Read All Handled Registers
-Finally, an option similar to state, however is done on a request/response basis, is to request batches of handled registers in Alpha2MQTT.  This is intensive and so is only recommended to be pulled when absolutely necessary.  Due to memory limitations as previously explained, it is recommended you pull in batches of 70.
+Finally, an option similar to state, however done on a request/response basis, is to request every handled register in one go.  This takes several seconds, so only use it when you need it.
 
 Publish MQTT messages to:
 ```
 Alpha2MQTT/request/read/register/handled/all
 ```
 
-With the following JSON
+With an empty JSON object to get everything:
+```
+{}
+```
+or optionally a range:
 ```
 {
     "start": 0,
     "end": 70
 }
 ```
-where
-
-start is the index of the first register in the handled register list to get.  They start at zero and end around 200.
-
-end is the index of the last register in the handled register list to get.  You don't need to worry about specifying an exact end position, Alpha2MQTT will stop at the last one.
-
-It is recommended you pull 0-70, 71,140, and so on, until you have obtained them all.
+where start and end are the (inclusive) indexes of the first and last registers in the handled register list (`ALL_HANDLED_REGISTERS` in `src/Schedules.cpp`).  They start at zero and end around 200; an end beyond the last register is fine.
 
 Alpha2MQTT will do the rest and will return the response via the following topic which you can subscribe to:
 ```
 Alpha2MQTT/response/read/register/handled/all
 ```
 
-An example response for the above request will be in the likes of:
+An example response:
 ```
-{
-    "REG_BATTERY_HOME_R_BATTERY_POWER": 2845,
-    ... repeat 40 or so times ...
-    "REG_INVERTER_HOME_R_VOLTAGE_L1": 238.4
-}
+{"REG_GRID_METER_RW_GRID_METER_CT_ENABLE":0,"REG_GRID_METER_RW_GRID_METER_CT_RATE":0, ... }
 ```
 
 ## Buffer Problems
-If at any point you request too much data for the MQTT buffer, you will receive the following payload back:
+Payloads can be up to `MQTT_PAYLOAD_SIZE` bytes (16KB by default, in `include/config.h`), which holds every handled register.  If a schedule or request would exceed it you will receive:
 ```
-{
-  "mqttError": "Length of payload exceeds X bytes.  Length would be Y bytes."
-}
+{"mqttError":"Payload exceeds 16383 bytes - increase MQTT_PAYLOAD_SIZE"}
 ```
-where
-
-X is the number of bytes available in the buffer (max payload size - 1).
-
-Y is the number of bytes ended up being requested.
 
 
 
@@ -561,27 +564,18 @@ calcCRC by angelo.compagnucci@gmail.com and jpmzometa@gmail.com
 
 # How To Build
 ## Parts List
-1. ESP8266 or ESP32 Microcontroller
+1. An ESP32 development board (NodeMCU-32S / ESP32-DevKitC style)
 
 2. MAX3485 or MAX485 TTL to RS485 board*
 
-3. Wemos 64x48 OLED Screen (optional)
+3. 1.3" 128x64 SH1106 I2C OLED, 4-pin (optional)
 
 4. A small project board
 
 5. A few wires and a little solder
 
 
-*The MAX3485 (red) is preferred as it is much more stable because it uses 3.3v logic, just like the ESP8366. The MAX485 (blue) uses 5v logic but is somewhat tolerant of 3.3v and is generally cheaper and more widely available.  I use a MAX3485 and I recommend you do too.  MAX3485 boards do not have DR and RE flow control pins, so there are two circuit diagrams below to show wiring of each.
-
-![D1 Mini](Pics/D1mini.png)
-
-I bought [this D1 mini](https://www.ebay.co.uk/itm/363891216533)
-
-
-![OLED Shield](Pics/OLEDShield.png)
-
-I bought [this OLED shield](https://www.ebay.co.uk/itm/313603433730?var=612417201805)
+*The MAX3485 (red) is preferred as it is much more stable because it uses 3.3v logic, just like the ESP32. The MAX485 (blue) uses 5v logic but is somewhat tolerant of 3.3v and is generally cheaper and more widely available.  I use a MAX3485 and I recommend you do too.  MAX3485 boards do not have DR and RE flow control pins, so there are two circuit diagrams below to show wiring of each.
 
 
 ![Prototyping Board](Pics/PrototypingBoard.png)
@@ -600,40 +594,34 @@ For wire I suggest you strip a standard network cable and use wires from that.  
 
 ## Steps
 ### Cut the project board to a convenient size if you like.  I kept mine at 5cm x 7cm
-### Wire the components according to the appropriate MAX3485 / MAX485 circuit diagram.
+### Wire the components as follows.
+
+The pins are defined in `include/pins.h` if you need to change them.
+
+| ESP32 | MAX3485 | MAX485 |
+|---|---|---|
+| 3.3V | VCC | VCC (or 5V with a level shifter - see below) |
+| GND | GND | GND |
+| GPIO17 (TX2) | RXD | DI |
+| GPIO16 (RX2) | TXD | RO |
+| GPIO33 | EN | DE and RE (tied together) |
+
+| ESP32 | SH1106 OLED |
+|---|---|
+| 3.3V | VCC |
+| GND | GND |
+| GPIO22 | SCL |
+| GPIO21 | SDA |
+
+The circuit diagrams below were drawn for the original Wemos D1 mini build; the transceiver side is unchanged, and the D1 mini's D5 / D6 / D7 correspond to GPIO33 / GPIO16 / GPIO17 above.
 
 ![WiringDiagramMAX3485](Pics/MAX3485Circuit.PNG)
 
 ![WiringDiagramMAX485](Pics/MAX485Circuit.PNG)
 
-D5 is the serial control pin for devices with DR and RE flow control pins, or devices with an EN flow control pin.  If using devices with DR and RE pins, connect them both to D5.
+If using the MAX485, you may want a 3.3V <-> 5V bi-directional logic level shifter between the ESP32 and the transceiver so that its 5V levels are within tolerance.  If you do use a logic shifter, power the MAX485 from 5V, not 3.3V.
 
-D6 is the receiving pin on the D1 mini.  It connects to the transmitting TXD pin on the 3845 or RO on the 845.
-
-D7 is the transmitting pin on the D1 mini.  It connects to the receiving RXD pin on the 3845 or DI on the 845.
-
-If using the 845, you may want to invest in a 3.3V -> 5V bi directional logic shifter in-between D5, D6 and D7 so that output from those pins is lifted to 5V to be in tolerance of the 845 and likewise, 5V reduced back to 3.3V for input.  If you do use a logic shifter 5V would be used to power the 845, not 3.3V. 
-
-Use long pinned headers on your ESP8266 (D1 mini) if you are stacking the optional OLED on top. Trim the legs so they fit comfortably into the sockets on the circuit board below.
-
-I don't recommend soldering the anything permenantly to the prototyping board, besides headers and wiring.  This way, if you want to transfer the boards elsewhere it is just a case of unplugging them.
-
-
-If you are using an ESP32, I am going to assume you are a little more advanced and just provide you with pin mappings below:
-
-Display to ESP32
-3.3v to 3.3v
-GND to GND
-SCL to SCL (GPIO22)
-SDA to SDA (GPIO21)
-
-MAX to ESP32
-3.3v to 3.3v
-GND to GND
-RX to TX2 (GPIO17)
-TX to RX2 (GPIO16)
-EN to GPIO33 (for devices with an EN flow control pin)
-DR+RE to GPIO33 (for devices with DR and RE flow control pins)
+I don't recommend soldering anything permanently to the prototyping board besides headers and wiring.  This way, if you want to transfer the boards elsewhere it is just a case of unplugging them.
 
 
 Here's how it looks when completed.  I ended up using an RJ45 socket and soldered the appropriate pair directly to the MAX3845 RX and TX pins so that I could simply plug/unplug the ethernet cable, without needing to unscrew/screw terminals on the MAX3845 every time.
@@ -644,46 +632,39 @@ Here's how it looks when completed.  I ended up using an RJ45 socket and soldere
 If you are not comfortable soldering, appreciating the rather insignificant cost of the parts involved, for a small fee I will happily build and post you a working unit, and it will be a lot nicer looking than my tesbed unit!
 
 # Flashing
+## Software
+1. Install [Visual Studio Code](https://code.visualstudio.com/) and the **PlatformIO IDE** extension (VS Code will suggest it when you open this folder).
+2. If your computer doesn't recognise the board's USB port, install the driver for its USB chip: [CP210x](https://www.silabs.com/developers/usb-to-uart-bridge-vcp-drivers) or [CH340](https://www.wch-ic.com/downloads/CH341SER_ZIP.html).
+
+PlatformIO downloads the ESP32 toolchain and all libraries (Adafruit SH110X, PubSubClient, ArduinoJson) automatically on the first build.
+
 ## Configuration
-Download the six source files into a folder called Alpha2MQTT.  The source files needed are Alpha2MQTT.ino, Definitions.h, RegisterHandler.cpp, RegisterHandler.h, RS485Handler.cpp, RS485Handler.h.
+1. Copy `include/secrets.h.example` to `include/secrets.h` and fill in your WiFi details, MQTT broker details, and an OTA password of your choosing.  `secrets.h` is git-ignored, so your passwords never end up in the repository.
+2. Review `include/config.h`.  Most people won't need to change anything, but this is where you set:
+   - `DEVICE_NAME` - the network hostname and the start of every MQTT topic.  This document assumes Alpha2MQTT.
+   - `ALPHA_SLAVE_ID` - 0x55 unless you have changed it on the inverter.
+   - `ALPHA_BAUD_RATE` - 0 to search automatically, or fix it once you know it.
+   - `RS485_INTER_REQUEST_DELAY_MS` - for systems that give sporadic NO-RSP at 115200 baud.
+   - `FORCE_RESTART_HOURS` - periodic restart for routers whose leases silently stop traffic.
+   - Register multipliers, if some readings look out by a decimal place.
+3. If your wiring differs from the table above, change `include/pins.h`.
 
-Configure Alpha2MQTT by opening up Definitions.h and verifying/customising the following definitions for your need:
+## First flash (USB)
+The board needs OTA-capable firmware on it before it can be updated over WiFi, so the first upload is over USB.  Select the `esp32` environment in the PlatformIO status bar and press Upload, or:
 ```
-- Set your inverter (delete the //) between lines 25-28 and ensure the rest are commented out by adding //.
-- Set your WiFi Access Point name on line 32.
-- Set your WiFi password on line 33.
-- Set your MQTT broker server on line 36.
-- Set your MQTT broker port on line 37.  (Default is 1883)
-- Set your MQTT username on line 38 if you use security (you should) or leave it blank.
-- Set your MQTT password on line 39 if you use security (again, you should) or leave it blank.
-- Set your Alpha2MQTT device name on line 43.  This is the device name presented on your network and is also how MQTT topics begin.  This document assumes Alpha2MQTT.
-- Set your AlphaESS inverter's slave id on line 46.  By default this is 0x55 and shouldn't need changing unless you've changed it via Modbus or via inverters which have an integrated display.  Don't change it.
-- Set your maximum payload size on line 54.  ESP8266's work well with 4096 bytes which is enough for 70 to 80 registers on any schedule or request.
-- Set whether the device should auto restart every so many hours.  This is for specific routers only.  Uncomment line 70 if you want to use this feature
-- Set the number of hours for an automatic restart on line 71
+pio run -e esp32 -t upload
+pio device monitor
 ```
+The serial monitor (115200 baud) shows WiFi, MQTT and inverter progress.  You should see the display connect to WiFi and MQTT, then search baud rates until it finds the inverter.
 
-## Software Configuration
-### Drivers
-Download and install the [Wemos CH340 Driver](https://www.wemos.cc/en/latest/ch340_driver.html).
-### Arduino IDE
-Download and install the [Arduino IDE](https://www.arduino.cc/en/software).
-### ESP8266 Libraries
-Once installed and set up, you'll need the libraries for the ESP8266. Follow [this guide](https://randomnerdtutorials.com/how-to-install-esp8266-board-arduino-ide/) if you haven't completed that step before.
-### Other Libraries
-Add a few more libraries using the Tools / Manage Libraries menu:
+## Updating over WiFi (OTA)
+From then on, select the `esp32-ota` environment and Upload, or:
+```
+pio run -e esp32-ota -t upload
+```
+This sends the firmware to `Alpha2MQTT.local` using the OTA password from `secrets.h`.  If you changed `DEVICE_NAME`, update `upload_port` in `platformio.ini` to match (an IP address also works if mDNS is unreliable on your network).  The display shows a progress bar and the device restarts when done.
 
-1. PubSubClient
-
-2. Adafruit GFX
-
-3. Adafruit SSD1306 Wemos Mini OLED
-
-(Even if you are not using the OLED screen, you should install the Adafruit libraries or it will not compile.)
-
-...and upload.
-
-After uploading, you should see activity on your device.  Ideally it will connect to WiFi (confirming those details are right) and connect to MQTT (confirming those details are right) and you should be left with a screen which shows BAD-CRC-UR.  Congratulations.  Unplug from your computer and source a power supply for the same USB cable.
+**Safe mode:** if new firmware crashes three times in a row shortly after starting, Alpha2MQTT comes up in safe mode with only WiFi and OTA running, and the display shows SAFE MODE.  Upload a fixed build over WiFi as normal.
 
 ## Connecting to your AlphaESS
 You now need a suitable wire to connect to your AlphaESS system.  Luckily, all documented systems in the Modbus documentation indicate that it is a standard RJ45 (the same port you find on your broadband router) and my Smile B3 was no exception.
@@ -714,68 +695,42 @@ Connect the Alpha2MQTT unit to the 5v micro USB power supply you just found.  Co
 
 # Troubleshooting
 ## Screen blank
-Make sure you solder all the pins on the OLED and ESP8266, not just those with wires attached.  
+Check the four OLED wires, particularly SDA (GPIO21) and SCL (GPIO22).  The serial monitor logs `OLED not found at 0x3C` if the display doesn't respond; Alpha2MQTT carries on working without it.  This firmware expects an SH1106 controller - an SSD1306 display will need the driver changing in `src/Display.cpp`.
 
 ## No communication
 Check A+/B- are correct using your hybrid cable.  The colours used will always be a pair for shielding, so you could always try individual pairs one at a time, and if it doesn't work one way, swap them around and see if it works the other.
 
-Make sure the Slave IDs match.  Alpha systems use 0x55 by default but if you have changed it on an inverter with an on device interface, change the appropriate line in Definitions.h as documented above.
+Make sure the Slave IDs match.  Alpha systems use 0x55 by default but if you have changed it on an inverter with an on device interface, change `ALPHA_SLAVE_ID` in `include/config.h`.
+
+## OTA upload fails
+- `No response from device`: check the device is online (the display shows its IP on the bottom line) and try the IP address as `upload_port` instead of `Alpha2MQTT.local`.
+- `Authentication Failed`: `OTA_PASSWORD` in `include/secrets.h` must match the password the running firmware was built with.  If you've changed it, flash once more over USB.
 
 # OLED Screen
-Here's what the various things on the OLED screen tell you:
+Here's what the 128x64 display tells you:
 
-## Line 1
-Status bar.  It will display A2M in the top left corner, and in the top right will show a flashing asterisk (*) to indicate normal operations, will show a steady W when WiFi is connected and a steady M when MQTT is connected.
-
-## Lines 2, 3 and 4
-Current status, depending on what that status is.
-
-### Connecting to WiFi
 ```
-Connecting
-WiFi...
-Version Number
+Alpha2MQTT       *WM     <- status bar
+------------------------
+Normal                   <- line 1: Normal / Charge / Discharge / Hold / Dispatch
+Battery: -1250W          <- line 2: battery power (-charging, +discharging)
+SOC: 64.5%               <- line 3: battery state of charge
+                         <- line 4: last communication error, if any
+192.168.1.50             <- network: IP address, or WiFi/MQTT connecting...
 ```
 
-### Connecting to MQTT
-```
-Connecting
-MQTT...
-Version Number
-```
+## Status bar
+A flashing asterisk (*) shows the firmware is running, a steady W shows WiFi is connected and a steady M shows MQTT is connected.
 
-### Comms established with inverter
-```
-Hello
-Serial Number
-Serial Number Continued
-```
+## During start up
+- `Test baud` and a rate while searching for the inverter, with the reason for the last failure (e.g. `NO-RSP`) underneath.
+- `Hello` and the inverter serial number once communication is established.
 
-### Normal Operation
-```
-Normal
-Battery Power (W) (-charging, +discharging)
-Battery SOC (%)
-```
+## Errors
+If a reply from the inverter fails its checksum, line 4 shows `RSP-BADCRC`.  This could be caused by a loose or bad RS485 wire or by unsupported features.  A few of these is normal, a lot could indicate a problem.  `NO-RSP` means the inverter didn't answer at all.
 
-### Forced Charging Operation
-```
-Charging
-Battery Power (W) (-charging, +discharging)
-Battery SOC (%)
- ```
-
-### Forced Discharging Operation
-```
-Charging
-Battery Power (W) (-charging, +discharging)
-Battery SOC (%)
-```
-
-### CRC Errors
-If a message is read from the inverter that fails the CRC checksum, line 4 will display one of "BAD-CRC-UR" or "BAD-CRC-HB".  This could be caused by a loose or bad RS485 wire or by unsupported features. A few of these is normal, a lot could indicate a problem.
-
-During WiFi Connection and MQTT Connection phases, line 4 shows the Alpha2MQTT software version.  Check that you have the latest version at https://github.com/dxoverdy/Alpha2MQTT
+## Firmware updates
+During an OTA update the whole screen shows a progress bar.
 
 ### Alpha2MQTTs Around The World
 If you have your own Alpha2MQTT, be sure to send me a picture of it in action so I can add it to this page!

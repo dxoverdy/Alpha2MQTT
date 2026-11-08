@@ -8,98 +8,16 @@ See file LICENSE or go to https://choosealicense.com/licenses/gpl-3.0/ for full 
 
 Notes
 
-Customise these options as per README.txt.  Please read README.txt before continuing.
+Register map and protocol definitions.  Settings: include/config.h, credentials: include/secrets.h.
 */
 
 #ifndef _Definitions_h
 #define _Definitions_h
 
-// Compiling for ESP8266 or ESP32?
-//#define MP_ESP32
-#define MP_ESP8266
-#if (!defined MP_ESP8266) && (!defined MP_ESP32)
-#error You must specify the microprocessor in use
-#endif
-
-#if (defined MP_ESP8266) && (defined MP_ESP32)
-#error You must only select one microprocessor from the list
-#endif
-
-
-// If values for some registers such as voltage or temperatures appear to be out by a decimal place or two, try the following:
-// Documentation declares 1V - However Presume 0.1 as result appears to reflect this.  I.e. my voltage reading was 2421, * 0.1 for 242.1
-#define GRID_VOLTAGE_MULTIPLIER 0.1
-// Documentation declares 0.001V - My min cell voltage is reading as 334, so * 0.001 = 0.334V.  I consider the document wrong, think it should be 0.01
-#define CELL_VOLTAGE_MULTIPLIER 0.01
-// Documentation declares 0.1D - Mine returns 2720, so assuming actually multiplied by 0.01 to bring to something realistic
-#define INVERTER_TEMP_MULTIPLIER 0.01
-// Documentation declares 0.1kWh - My value was 308695, and according to web interface my total PV is 3086kWh, so multiplier seems wrong
-#define TOTAL_ENERGY_MUTLIPLIER 0.01
-
-
-// After some liaison with a user of Alpha2MQTT on a 115200 baud rate, this fixed inconsistent retrieval
-// such as sporadic NO-RESP.  It works by introducing a delay between requests sent to the inverter meaning it
-// has time to 'breathe'
-// 80ms is a default starting point which is 1/12 of a second.  If it corrects the issue try reducing the delay to 60, 40, etc until you find a happy place.
-// If you want to make use of it, uncomment the next line and change 80 as necessary
-//#define REQUIRE_DELAY_DUE_TO_INCONSISTENT_RETRIEVAL
-#define REQUIRED_DELAY_DUE_TO_INCONSISTENT_RETRIEVAL 80
-
-// Update with your Wifi details
-#define WIFI_SSID		"your-ssid"
-#define WIFI_PASSWORD	"your-wifi-password"
-
-// Update with your MQTT Broker details
-#define MQTT_SERVER	"192.168.1.x"
-#define MQTT_PORT	1883
-#define MQTT_USERNAME	"your-mqtt-user"			// Empty string for none.
-#define MQTT_PASSWORD	"your-mqtt-password"
-
-
-// The device name is used as the MQTT base topic and presence on the network.
-// If you need more than one Alpha2MQTT on your network, give them unique names.
-#define DEVICE_NAME "Alpha2MQTT"
-
-// If your OLED doesn't have an RST pin, set this to true.
-// An OLED Shield compatible with an ESP8266 does have a RESET pin and it is linked to GPIO0 if using an ESP8266.
-// If you are using the same OLED Shield with an ESP32, by default for this project it is linked to GIO13.
-//#define OLED_HAS_RST_PIN true
-
-// Default address of inverter is 0x55 as per Alpha Modbus documentation.  If you have altered it, reflect that change here.
-#define ALPHA_SLAVE_ID 0x55
-
-// The ESP8266 has limited memory and so reserving lots of RAM to build a payload and MQTT buffer causes out of memory exceptions.
-// 4096 works well given the RAM requirements of Alpha2MQTT.
-// If you aren't using an ESP8266 you may be able to increase this.
-// At 4096 (4095 usable) you can request up to around 70 to 80 registers on a schedule or by request.
-// Alpha2MQTT on boot will request a buffer size of (MAX_MQTT_PAYLOAD_SIZE + MQTT_HEADER_SIZE) for MQTT, and
-// MAX_MQTT_PAYLOAD_SIZE for building payloads.  If these fail and your device doesn't boot, you can assume you've set this too high.
-#define MAX_MQTT_PAYLOAD_SIZE 4096
-#define MIN_MQTT_PAYLOAD_SIZE 512
-#define MQTT_HEADER_SIZE 512
-
-
-// x 50mS to wait for RS485 input chars.  300ms as per Modbus documentation, but I got timeouts on that.  However 400ms works without issue
-#define RS485_TRIES 8 // 16
-
-// I beg to differ on this, I'd say it's more 0.396 based on my tests
-// However make it easily customisable here
-#define DISPATCH_SOC_MULTIPLIER 0.4
-
-
-// A user informed me that their router leverages leases on network connections which can't be disabled.
-// I.e. when lease expires, WiFi doesn't drop but data stops.
-// If FORCE_RESTART is defined, then the system will auto-reboot every X many hours as configured in FORCE_RESTART_HOURS
-//#define FORCE_RESTART
-#define FORCE_RESTART_HOURS 49
-
-
-//#if (!defined INVERTER_SMILE_B3) && (!defined INVERTER_SMILE5) && (!defined INVERTER_SMILE_T10) && (!defined INVERTER_STORION_T30)
-//#error You must specify the inverter type.
-//#endif
-
-
-
+// Inverter protocol definitions: register addresses, lookups, MQTT topic names and the
+// request/response structures.  User settings are in include/config.h.
+#include <Arduino.h>
+#include "config.h"
 
 // Handled Registers as per 1.23 documentation
 // Network meter - configuration
@@ -837,6 +755,11 @@ enum mqttSubscriptions
 #define MQTT_MES_STATE_HOUR_ONE "/state/hour/one"
 #define MQTT_MES_STATE_DAY_ONE "/state/day/one"
 
+// Availability: "online" (retained) while connected, "offline" via MQTT last will.
+#define MQTT_MES_STATUS "/status"
+// All command topics live under this prefix and are subscribed with a single wildcard.
+#define MQTT_SUB_REQUEST_PREFIX "/request/"
+
 
 
 
@@ -844,9 +767,13 @@ enum mqttSubscriptions
 
 
 // Frame and Function Codes
-#define MAX_FRAME_SIZE_ZERO_INDEXED 63
-#define MIN_FRAME_SIZE_ZERO_INDEXED 4
-#define MAX_FRAME_SIZE_RESPONSE_WRITE_SUCCESS_ZERO_INDEXED 7
+// Every received frame is bounds-checked against these.  A read response is
+// slave id + function code + byte count + data + 2 CRC bytes.
+constexpr size_t MODBUS_MAX_FRAME_BYTES = 64;
+constexpr size_t MODBUS_MIN_FRAME_BYTES = 5;			// Exception response: id, fn, code, crc, crc
+constexpr size_t MODBUS_WRITE_RESPONSE_BYTES = 8;		// id, fn, addr(2), value/count(2), crc(2)
+constexpr size_t MODBUS_MAX_DATA_BYTES = MODBUS_MAX_FRAME_BYTES - 5;
+constexpr uint8_t MODBUS_MAX_READ_REGISTERS = MODBUS_MAX_DATA_BYTES / 2;
 
 #define MODBUS_FN_READDATAREGISTER 0x03
 #define MODBUS_FN_WRITEDATAREGISTER 0x10
@@ -909,7 +836,7 @@ enum modbusRequestAndResponseStatusValues
 #define MODBUS_REQUEST_AND_RESPONSE_WRITE_DATA_REGISTER_SUCCESS_MQTT_DESC "writeDataRegisterSuccess"
 #define MODBUS_REQUEST_AND_RESPONSE_READ_DATA_REGISTER_SUCCESS_MQTT_DESC "readDataRegisterSuccess"
 #define MODBUS_REQUEST_AND_RESPONSE_ERROR_MQTT_DESC "slaveError"
-#define MODBUS_REQUEST_AND_RESPONSE_SET_DISCHARGE_SUCCESS_MQTT_DESC "setDishargeSuccess"
+#define MODBUS_REQUEST_AND_RESPONSE_SET_DISCHARGE_SUCCESS_MQTT_DESC "setDischargeSuccess"
 #define MODBUS_REQUEST_AND_RESPONSE_SET_CHARGE_SUCCESS_MQTT_DESC "setChargeSuccess"
 #define MODBUS_REQUEST_AND_RESPONSE_SET_NORMAL_SUCCESS_MQTT_DESC "setNormalSuccess"
 #define MODBUS_REQUEST_AND_RESPONSE_PAYLOAD_EXCEEDED_CAPACITY_MQTT_DESC "payloadExceededCapacity"
@@ -950,7 +877,7 @@ enum modbusRequestAndResponseStatusValues
 struct modbusRequestAndResponse
 {
 	//uint8_t errorLevel;
-	uint8_t data[MAX_FRAME_SIZE_ZERO_INDEXED] = { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 };
+	uint8_t data[MODBUS_MAX_DATA_BYTES] = {};
 	uint8_t dataSize = 0;
 	uint8_t functionCode = 0;
 
@@ -977,13 +904,9 @@ struct modbusRequestAndResponse
 struct mqttState
 {
 	uint16_t registerAddress;
-	char mqttName[MAX_MQTT_NAME_LENGTH];
+	const char* mqttName;
 };
 
 
 
-
-#define DEBUG
-//#define DEBUG_LEVEL2 // For serial flooding action
-//#define DEBUG_OUTPUT_TX_RX
 #endif
