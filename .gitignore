@@ -361,3 +361,7 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# PlatformIO / macOS / local secrets
+.pio/
+.DS_Store
+include/secrets.h

@@ -14,13 +14,6 @@ Customise these options as per README.txt.  Please read README.txt before contin
 #ifndef _Definitions_h
 #define _Definitions_h
 
-#if defined(ARDUINO) && ARDUINO >= 100
-	#include "arduino.h"
-#else
-	#include "WProgram.h"
-#endif
-
-
 // Compiling for ESP8266 or ESP32?
 //#define MP_ESP32
 #define MP_ESP8266
@@ -53,14 +46,14 @@ Customise these options as per README.txt.  Please read README.txt before contin
 #define REQUIRED_DELAY_DUE_TO_INCONSISTENT_RETRIEVAL 80
 
 // Update with your Wifi details
-#define WIFI_SSID		"Stardust"
-#define WIFI_PASSWORD	""
+#define WIFI_SSID		"your-ssid"
+#define WIFI_PASSWORD	"your-wifi-password"
 
 // Update with your MQTT Broker details
-#define MQTT_SERVER	"192.168.1.135"
+#define MQTT_SERVER	"192.168.1.x"
 #define MQTT_PORT	1883
-#define MQTT_USERNAME	"Alpha"			// Empty string for none.
-#define MQTT_PASSWORD	"Inverter1"
+#define MQTT_USERNAME	"your-mqtt-user"			// Empty string for none.
+#define MQTT_PASSWORD	"your-mqtt-password"
 
 
 // The device name is used as the MQTT base topic and presence on the network.
