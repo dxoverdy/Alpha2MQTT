@@ -20,6 +20,7 @@ namespace
 	RS485Handler modbus;
 	RegisterHandler handler(&modbus);
 	bool isOnline = false;
+	bool refreshRequested = false;
 	size_t baudIndex = 0;
 	Interval baudTimer(BAUD_ATTEMPT_INTERVAL_MS, true);
 	Interval runstateTimer(RUNSTATE_INTERVAL_MS, true);
@@ -186,8 +187,9 @@ namespace inverter
 			return;
 		}
 
-		if (runstateTimer.due())
+		if (runstateTimer.due() || refreshRequested)
 		{
+			refreshRequested = false;
 			updateRunstate();
 		}
 	}
@@ -205,6 +207,11 @@ namespace inverter
 	RegisterHandler& registers()
 	{
 		return handler;
+	}
+
+	void refreshSoon()
+	{
+		refreshRequested = true;
 	}
 
 	void flashLed()

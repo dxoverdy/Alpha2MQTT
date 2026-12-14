@@ -769,11 +769,12 @@ enum mqttSubscriptions
 // Frame and Function Codes
 // Every received frame is bounds-checked against these.  A read response is
 // slave id + function code + byte count + data + 2 CRC bytes.
-constexpr size_t MODBUS_MAX_FRAME_BYTES = 64;
+constexpr size_t MODBUS_MAX_FRAME_BYTES = 256;			// Modbus RTU maximum ADU size
 constexpr size_t MODBUS_MIN_FRAME_BYTES = 5;			// Exception response: id, fn, code, crc, crc
 constexpr size_t MODBUS_WRITE_RESPONSE_BYTES = 8;		// id, fn, addr(2), value/count(2), crc(2)
 constexpr size_t MODBUS_MAX_DATA_BYTES = MODBUS_MAX_FRAME_BYTES - 5;
-constexpr uint8_t MODBUS_MAX_READ_REGISTERS = MODBUS_MAX_DATA_BYTES / 2;
+constexpr uint8_t MODBUS_MAX_READ_REGISTERS = 125;		// Modbus limit for function 0x03
+static_assert(MODBUS_MAX_READ_REGISTERS * 2 <= MODBUS_MAX_DATA_BYTES, "frame buffer too small for a full read");
 
 #define MODBUS_FN_READDATAREGISTER 0x03
 #define MODBUS_FN_WRITEDATAREGISTER 0x10

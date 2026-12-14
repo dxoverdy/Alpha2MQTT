@@ -1,6 +1,14 @@
 # Alpha2MQTT (A2M)
 ## A smart home interface for AlphaESS solar and battery inverters.
 
+> ### Already built an Alpha2MQTT? Looking for the original v1?
+> The original ESP8266 / ESP32 Arduino IDE version (v1.27), with its build guide, Home Assistant and Node-RED files, is preserved unchanged:
+> **[Alpha2MQTT v1.27 - browse the code and guide](https://github.com/dxoverdy/Alpha2MQTT/tree/v1.27)** · [download v1.27](https://github.com/dxoverdy/Alpha2MQTT/releases/tag/v1.27) · branch [`v1`](https://github.com/dxoverdy/Alpha2MQTT/tree/v1)
+>
+> v1 devices keep working exactly as they are.  v2's MQTT messages are **not** compatible with v1.
+
+> **Prefer Modbus TCP?** [AlphaRTU2TCP](https://github.com/dxoverdy/AlphaRTU2TCP) is the sister project: a box powered by the inverter that turns its RS485 port into Modbus TCP over WiFi (for Home Assistant Modbus integrations and similar), keeps the inverter's cloud connection going over WiFi, and adds a front panel display.  Alpha2MQTT remains the choice for ready-named, ready-scaled values over MQTT.
+
 _**NEW!** For a complete accompanying guide to integrating your Alpha2MQTT with Home Assistant on a Raspberry Pi or Virtual Machine, check [here](https://github.com/dxoverdy/Integrating-Alpha2MQTT-with-Home-Assistant)._
 
 ### Supported devices are:
@@ -55,6 +63,11 @@ Phase 1 (ESP32 conversion and critical fixes):
 - Payloads are now compact JSON (no whitespace) and the `"end": "true"` field has been removed from responses.
 - Every schedule now publishes immediately once the inverter is found, rather than after one full interval (the daily schedule used to wait 24 hours after a reboot).
 - Requests are validated, and a rejected request explains why in `failureDetail`.
+
+Since phase 1:
+- Dispatch (force charge / discharge) is sent as one nine-register write, per AlphaESS's dispatch guide, instead of five nested writes with pauses.
+- Calculated registers (load, total solar, grid current) read the six PV strings in one request and are no longer deeply nested.  Grid current is now to 0.1A.
+- Raw reads accept up to 125 registers (the Modbus maximum; previously the receive buffer limited this to about 29, unchecked).
 
 ## Availability
 Alpha2MQTT publishes its state to `Alpha2MQTT/status` (retained): `online` when connected, `updating` while receiving a firmware update, and `offline` (set by the broker via MQTT last will) if it drops off the network.
@@ -391,8 +404,22 @@ slaveErrorCode is an unknown number.  Note that slave errors are not covered in 
 
 
 
+## How dispatch works
+Force charge and force discharge use the inverter's **dispatch** function.  AlphaESS's *Modbus/Server API Guide* (dispatch, V1.0 EN, 2022-11-11) defines it as nine registers written together in one Modbus request:
+
+| Register | Meaning | Value |
+|---|---|---|
+| 0x0880 | Status | 1 = dispatch on, 0 = off |
+| 0x0881-0x0882 | Active power (32 bit) | 32000 + watts to discharge, 32000 - watts to charge |
+| 0x0883-0x0884 | Reactive power (32 bit) | 0 |
+| 0x0885 | Mode | 2 = state of charge control (run until the SOC is reached) |
+| 0x0886 | SOC to stop | SOC / 0.4, so 250 = 100% (measured nearer 0.392%/bit on a SMILE-B3) |
+| 0x0887-0x0888 | Time (32 bit) | seconds, after which the inverter takes back control |
+
+v1 wrote these one or two at a time in five separate requests with pauses between them.  v2 sends the whole block at once, exactly as the AlphaESS guide's example does, so the inverter never sees a half-written command (a SMILE-B3 has been reported to ignore dispatch values written while dispatch is off).  Stopping writes 0 to 0x0880.  If you drive dispatch yourself with Write Raw Data Register, write the full block the same way.
+
 ## Force Charge From Grid
-As we now have nifty functionality to command the inverter as we see fit, Alpha2MQTT has some MQTT topics to send messages to to instruct it to charge from the grid.  All this is doing is essentially batching up some appropriate Write Data Register commands and exposing them as a single MQTT topic for ease of use.
+As we now have nifty functionality to command the inverter as we see fit, Alpha2MQTT has some MQTT topics to send messages to to instruct it to charge from the grid.  It sends the inverter a single dispatch command (see [How dispatch works](#how-dispatch-works)).
 
 Publish MQTT messages to:
 ```
@@ -430,11 +457,11 @@ An example response for the above request could be:
 ```
 where
 
-failureDetail will document at what point in the dispatch process the failure occurred.
+failureDetail names the register write that failed, if any (`REG_DISPATCH_RW_DISPATCH_START`, as the whole command is one write), and responseStatus gives the reason, e.g. `noResponse`.
 
 
 ## Force Discharge To Grid
-As we now have nifty functionality to command the inverter as we see fit, Alpha2MQTT has some MQTT topics to send messages to to instruct it to discharge to the grid.  All this is doing is essentially batching up some appropriate Write Data Register commands and exposing them as a single MQTT topic for ease of use.
+As we now have nifty functionality to command the inverter as we see fit, Alpha2MQTT has some MQTT topics to send messages to to instruct it to discharge to the grid.  It sends the inverter a single dispatch command (see [How dispatch works](#how-dispatch-works)).
 
 Publish MQTT messages to:
 ```
@@ -472,7 +499,7 @@ An example response for the above request could be:
 ```
 where
 
-failureDetail will document at what point in the dispatch process the failure occurred.
+failureDetail names the register write that failed, if any (`REG_DISPATCH_RW_DISPATCH_START`, as the whole command is one write), and responseStatus gives the reason, e.g. `noResponse`.
 
 
 ## Force Back To Normal
@@ -508,7 +535,7 @@ An example response for the above request could be:
 ```
 where
 
-failureDetail will document at what point in the dispatch process the failure occurred.
+failureDetail names the register write that failed, if any (`REG_DISPATCH_RW_DISPATCH_START`, as the whole command is one write), and responseStatus gives the reason, e.g. `noResponse`.
 
 
 ## Read All Handled Registers

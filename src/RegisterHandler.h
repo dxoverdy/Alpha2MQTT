@@ -54,6 +54,16 @@ class RegisterHandler
 		modbusRequestAndResponseStatusValues readRawRegister(uint16_t registerAddress, modbusRequestAndResponse* rs);
 		modbusRequestAndResponseStatusValues writeRawSingleRegister(uint16_t registerAddress, uint16_t value, modbusRequestAndResponse* rs);
 		modbusRequestAndResponseStatusValues writeRawDataRegister(uint16_t registerAddress, uint32_t value, modbusRequestAndResponse* rs);
+
+		// Building blocks shared by the handled registers, the front panel snapshot and dispatch.
+		modbusRequestAndResponseStatusValues readRegisters(uint16_t startAddress, uint8_t count, modbusRequestAndResponse* rs);
+		modbusRequestAndResponseStatusValues readInt32(uint16_t reg, int32_t& out, modbusRequestAndResponse* rs);
+		modbusRequestAndResponseStatusValues readInt16(uint16_t reg, int32_t& out, modbusRequestAndResponse* rs);
+		modbusRequestAndResponseStatusValues readUInt16(uint16_t reg, int32_t& out, modbusRequestAndResponse* rs);
+		modbusRequestAndResponseStatusValues readSolarPower(int32_t& watts, modbusRequestAndResponse* rs);
+		modbusRequestAndResponseStatusValues writeRegisters(uint16_t startAddress, const uint16_t* values, uint8_t count, modbusRequestAndResponse* rs);
+		modbusRequestAndResponseStatusValues transactPdu(const uint8_t* pdu, size_t length, modbusRequestAndResponse* rs);
+		static void storeInt32(modbusRequestAndResponse* rs, int32_t value);
 };
 
 

@@ -33,8 +33,6 @@ constexpr uint32_t RS485_INTER_REQUEST_DELAY_MS = 0;
 // How long to wait for each byte of a response.  The Modbus spec says 300ms; 400ms proved reliable.
 constexpr uint32_t RS485_BYTE_TIMEOUT_MS = 400;
 
-// Pause between the individual register writes that make up a charge/discharge command.
-constexpr uint32_t DISPATCH_WRITE_GAP_MS = 400;
 
 // If values for some registers appear to be out by a decimal place or two, adjust these.
 // Documentation declares 1V; readings of 2421 for 242.1V show it's really 0.1V.

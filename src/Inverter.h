@@ -19,6 +19,9 @@ namespace inverter
 	uint32_t baudRate();
 	RegisterHandler& registers();
 
+	// Refresh the display's runstate on the next loop (e.g. after a dispatch change).
+	void refreshSoon();
+
 	// Brief non-blocking flash of the status LED to show inverter activity.
 	void flashLed();
 }

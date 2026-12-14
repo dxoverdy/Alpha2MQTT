@@ -14,6 +14,7 @@ Numbers may be sent as JSON numbers or strings.  registerAddress strings are hex
 #include <ArduinoJson.h>
 
 #include "Definitions.h"
+#include "Dispatch.h"
 #include "Inverter.h"
 #include "Log.h"
 #include "Net.h"
@@ -53,9 +54,7 @@ namespace
 		{ MQTT_SUB_REQUEST_SET_NORMAL, MQTT_SUB_RESPONSE_SET_NORMAL, Command::setNormal },
 	};
 
-	// Dispatch power is offset: 32000 = 0W, below charges, above discharges.
-	constexpr uint32_t DISPATCH_POWER_OFFSET = 32000;
-	constexpr uint32_t DISPATCH_MAX_WATTS = 32000;
+	constexpr uint32_t DISPATCH_MAX_WATTS = 32000;	// Protocol maximum (32000 offset)
 
 	/*
 	Read an unsigned field that may be a JSON number or a numeric string in the given base.
@@ -194,13 +193,14 @@ namespace
 
 	/*
 	Charge or discharge under dispatch (state of charge control) for a set time.
+	Sent as one nine-register write - see Dispatch.cpp.
 	*/
 	void handleChargeDischarge(Payload& p, Command command, JsonDocument& doc)
 	{
 		uint32_t watts, socPercent, duration;
-		if (!readUnsigned(doc["watts"], 10, DISPATCH_MAX_WATTS, watts))
+		if (!readUnsigned(doc["watts"], 10, DISPATCH_MAX_WATTS, watts) || watts == 0)
 		{
-			respondInvalid(p, "watts must be 0-32000");
+			respondInvalid(p, "watts must be 1-32000");
 			return;
 		}
 		if (!readUnsigned(doc["socPercent"], 10, 100, socPercent))
@@ -213,51 +213,15 @@ namespace
 			respondInvalid(p, "duration must be a number of seconds greater than 0");
 			return;
 		}
-
-		const uint32_t power = (command == Command::setCharge) ? DISPATCH_POWER_OFFSET - watts : DISPATCH_POWER_OFFSET + watts;
-		const uint32_t soc = static_cast<uint32_t>(socPercent / DISPATCH_SOC_MULTIPLIER);
-		LOGF("%s: %lu W, %lu%% (raw %lu), %lu s", command == Command::setCharge ? "Charge" : "Discharge",
-			 static_cast<unsigned long>(watts), static_cast<unsigned long>(socPercent), static_cast<unsigned long>(soc), static_cast<unsigned long>(duration));
-
-		struct Step { uint16_t reg; uint8_t registerCount; uint32_t value; const char* name; };
-		const Step steps[] = {
-			{ REG_DISPATCH_RW_DISPATCH_START, 1, DISPATCH_START_START, "REG_DISPATCH_RW_DISPATCH_START" },
-			{ REG_DISPATCH_RW_ACTIVE_POWER_1, 2, power, "REG_DISPATCH_RW_ACTIVE_POWER_1" },
-			{ REG_DISPATCH_RW_DISPATCH_TIME_1, 2, duration, "REG_DISPATCH_RW_DISPATCH_TIME_1" },
-			{ REG_DISPATCH_RW_DISPATCH_SOC, 1, soc, "REG_DISPATCH_RW_DISPATCH_SOC" },
-			{ REG_DISPATCH_RW_DISPATCH_MODE, 1, DISPATCH_MODE_STATE_OF_CHARGE_CONTROL, "REG_DISPATCH_RW_DISPATCH_MODE" },
-		};
-
-		for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++)
-		{
-			if (i > 0)
-			{
-				delay(DISPATCH_WRITE_GAP_MS);
-				net::serviceOta();
-			}
-			modbusRequestAndResponse r;
-			r.registerCount = steps[i].registerCount;
-			if (inverter::registers().writeRawDataRegister(steps[i].reg, steps[i].value, &r) != modbusRequestAndResponseStatusValues::writeDataRegisterSuccess)
-			{
-				respondDispatch(p, r.statusMqttMessage, steps[i].name);
-				return;
-			}
-		}
-		respondDispatch(p, command == Command::setCharge ? MODBUS_REQUEST_AND_RESPONSE_SET_CHARGE_SUCCESS_MQTT_DESC
-														 : MODBUS_REQUEST_AND_RESPONSE_SET_DISCHARGE_SUCCESS_MQTT_DESC, "");
+		const dispatch::Result result = dispatch::start(command == Command::setCharge ? dispatch::Mode::charge : dispatch::Mode::discharge,
+														watts, static_cast<uint8_t>(socPercent), duration);
+		respondDispatch(p, result.status, result.failedRegister);
 	}
 
 	void handleSetNormal(Payload& p)
 	{
-		modbusRequestAndResponse r;
-		r.registerCount = 1;
-		if (inverter::registers().writeRawDataRegister(REG_DISPATCH_RW_DISPATCH_START, DISPATCH_START_STOP, &r) != modbusRequestAndResponseStatusValues::writeDataRegisterSuccess)
-		{
-			// Previously reported setNormalSuccess even when this write failed.
-			respondDispatch(p, r.statusMqttMessage, "REG_DISPATCH_RW_DISPATCH_START");
-			return;
-		}
-		respondDispatch(p, MODBUS_REQUEST_AND_RESPONSE_SET_NORMAL_SUCCESS_MQTT_DESC, "");
+		const dispatch::Result result = dispatch::stop();
+		respondDispatch(p, result.status, result.failedRegister);
 	}
 
 	void handleReadAll(Payload& p, JsonDocument& doc)

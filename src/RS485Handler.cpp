@@ -132,7 +132,7 @@ modbusRequestAndResponseStatusValues RS485Handler::listenResponse(modbusRequestA
 	bool timedOut = false;
 	bool oversized = false;
 
-	modbusRequestAndResponse dummy;
+	static modbusRequestAndResponse dummy;	// Static: the struct is ~600 bytes, too big to waste stack on
 	if (!resp)
 	{
 		resp = &dummy;

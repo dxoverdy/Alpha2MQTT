@@ -84,8 +84,6 @@ raft of registers (300+.)  If the request is for a register which isn't handled 
 */
 modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16_t registerAddress, modbusRequestAndResponse* rs)
 {
-	// To account for custom registers just before sending
-	uint16_t registerAddressToSend;
 	modbusRequestAndResponseStatusValues result = modbusRequestAndResponseStatusValues::preProcessing;
 
 	// Slave Address
@@ -97,11 +95,6 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 	// CRC Low Byte
 	// CRC High Byte
 
-	// For custom registers
-	int16_t batteryPower = 0;
-	int32_t pvPower = 0;
-	int32_t gridPower = 0;
-	uint16_t gridVoltage = 0;
 
 	// Determine number of registers/data type/mqtt name based on register passed in
 	switch (registerAddress)
@@ -1686,234 +1679,63 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 	}
 
 
-	// If a custom register address we've made up to do some of our own work, swap it around here.
+	// Custom registers are calculated from several real ones; everything else is a straight read.
+	// (Previously each custom calculation was a chain of reads nested up to nine levels deep.)
 	if (result == modbusRequestAndResponseStatusValues::preProcessing)
 	{
-		if (registerAddress == REG_CUSTOM_LOAD)
+		switch (registerAddress)
 		{
+		case REG_CUSTOM_LOAD:
+		{
+			// House load = solar + grid (+ import / - export) + battery (+ discharge / - charge).
+			int32_t solar = 0, grid = 0, battery = 0;
 			strcpy(rs->returnDataTypeDesc, MODBUS_RETURN_DATA_TYPE_SIGNED_INT_DESC);
-
-			/*
-			Load is not exposed by the inverter, so we need a custom routine to pull the three registers relevantand do the calculations on the chip.
-			OK so theory is
-			Cosumption is PV generating
-			Plus the grid, providing that the grid IS pulling
-			Plus the battery, providing that it is discharging AND grid not pulling(i.e. not forcibly discharging to grid)
-			*/
-
-
-			uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_PV_METER_R_TOTAL_ACTIVE_POWER_1 >> 8, REG_PV_METER_R_TOTAL_ACTIVE_POWER_1 & 0xff, 0, 2, 0, 0 };
-			result = _modBus->sendModbus(frame, sizeof(frame), rs);
+			result = readSolarPower(solar, rs);
 			if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-			{
-				pvPower = (int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]);
-				uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV1_POWER_1 >> 8, REG_INVERTER_HOME_R_PV1_POWER_1 & 0xff, 0, 2, 0, 0 };
-				result = _modBus->sendModbus(frame, sizeof(frame), rs);
-				if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-				{
-					pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-					uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV2_POWER_1 >> 8, REG_INVERTER_HOME_R_PV2_POWER_1 & 0xff, 0, 2, 0, 0 };
-					result = _modBus->sendModbus(frame, sizeof(frame), rs);
-					if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-					{
-						pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-						uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV3_POWER_1 >> 8, REG_INVERTER_HOME_R_PV3_POWER_1 & 0xff, 0, 2, 0, 0 };
-						result = _modBus->sendModbus(frame, sizeof(frame), rs);
-						if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-						{
-							pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-							uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV4_POWER_1 >> 8, REG_INVERTER_HOME_R_PV4_POWER_1 & 0xff, 0, 2, 0, 0 };
-							result = _modBus->sendModbus(frame, sizeof(frame), rs);
-							if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-							{
-								pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-								uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV5_POWER_1 >> 8, REG_INVERTER_HOME_R_PV5_POWER_1 & 0xff, 0, 2, 0, 0 };
-								result = _modBus->sendModbus(frame, sizeof(frame), rs);
-								if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-								{
-									pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-									uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV6_POWER_1 >> 8, REG_INVERTER_HOME_R_PV6_POWER_1 & 0xff, 0, 2, 0, 0 };
-									result = _modBus->sendModbus(frame, sizeof(frame), rs);
-									if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-									{
-										pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-
-										if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-										{
-											// Generate a frame without CRC (ending 0, 0), sendModbus will do the rest
-											uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_GRID_METER_R_TOTAL_ACTIVE_POWER_1 >> 8, REG_GRID_METER_R_TOTAL_ACTIVE_POWER_1 & 0xff, 0, 2, 0, 0 };
-											// And send to the device, it's all synchronos so by the time we get a response we will know if success or failure
-											result = _modBus->sendModbus(frame, sizeof(frame), rs);
-											gridPower = (int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]);
-											if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-											{
-												// Generate a frame without CRC (ending 0, 0), sendModbus will do the rest
-												uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_BATTERY_HOME_R_BATTERY_POWER >> 8, REG_BATTERY_HOME_R_BATTERY_POWER & 0xff, 0, 1, 0, 0 };
-												// And send to the device, it's all synchronos so by the time we get a response we will know if success or failure
-												result = _modBus->sendModbus(frame, sizeof(frame), rs);
-												if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-												{
-													batteryPower = (int16_t)(rs->data[0] << 8 | rs->data[1]);
-													rs->signedIntValue =
-														pvPower
-														-
-														// Minus feeding, if feeding
-														(gridPower < 0 ? (int32_t)abs(gridPower) : (int32_t)0)
-														+
-														// Plus purchase, if purchasing
-														(gridPower > 0 ? gridPower : (int32_t)0)
-														-
-														// Minus battery, if charging
-														(batteryPower < 0 ? (int32_t)abs(batteryPower) : (int32_t)0)
-														+
-														// Plus battery, if discharging
-														((int32_t)batteryPower > 0 ? (int32_t)batteryPower : (int32_t)0);
-
-													rs->dataSize = 4;
-													rs->data[0] = rs->signedIntValue >> 24;
-													rs->data[1] = rs->signedIntValue >> 16;
-													rs->data[2] = rs->signedIntValue >> 8;
-													rs->data[3] = rs->signedIntValue & 0xff;
-												}
-											}
-										}
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-
+				result = readInt32(REG_GRID_METER_R_TOTAL_ACTIVE_POWER_1, grid, rs);
+			if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
+				result = readInt16(REG_BATTERY_HOME_R_BATTERY_POWER, battery, rs);
+			if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
+				storeInt32(rs, solar + grid + battery);
+			break;
 		}
-		else if(registerAddress == REG_CUSTOM_GRID_CURRENT_A_PHASE)
+
+		case REG_CUSTOM_TOTAL_SOLAR_POWER:
 		{
+			int32_t solar = 0;
+			strcpy(rs->returnDataTypeDesc, MODBUS_RETURN_DATA_TYPE_SIGNED_INT_DESC);
+			result = readSolarPower(solar, rs);
+			if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
+				storeInt32(rs, solar);
+			break;
+		}
+
+		case REG_CUSTOM_GRID_CURRENT_A_PHASE:
+		{
+			// I = P / V, in 0.1A units.  REG_GRID_METER_R_CURRENT_OF_A_PHASE reads zero on some systems.
+			int32_t power = 0, voltageRaw = 0;
 			strcpy(rs->returnDataTypeDesc, MODBUS_RETURN_DATA_TYPE_SIGNED_SHORT_DESC);
-
-			/*
-			Grid Current (Phase A) is not exposed by my inverter, so I am using a custom routine to pull the two registers relevant and do the calculations on the chip.
-			OK so theory is
-			I = P/V
-			Ensure V > 0 to avoid division by zero
-			*/
-
-			uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_GRID_METER_R_ACTIVE_POWER_OF_A_PHASE_1 >> 8, REG_GRID_METER_R_ACTIVE_POWER_OF_A_PHASE_1 & 0xff, 0, 2, 0, 0 };
-			result = _modBus->sendModbus(frame, sizeof(frame), rs);
+			result = readInt32(REG_GRID_METER_R_ACTIVE_POWER_OF_A_PHASE_1, power, rs);
+			if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
+				result = readUInt16(REG_GRID_METER_R_VOLTAGE_OF_A_PHASE, voltageRaw, rs);
 			if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
 			{
-				gridPower = (int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]);
-
-				uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_GRID_METER_R_VOLTAGE_OF_A_PHASE >> 8, REG_GRID_METER_R_VOLTAGE_OF_A_PHASE & 0xff, 0, 1, 0, 0 };
-				result = _modBus->sendModbus(frame, sizeof(frame), rs);
-				if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-				{
-					gridVoltage = ((uint16_t)(rs->data[0] << 8 | rs->data[1])) * GRID_VOLTAGE_MULTIPLIER;
-
-					rs->signedShortValue = (gridVoltage == 0 ? 0 : gridPower / gridVoltage);
-
-					rs->dataSize = 2;
-					rs->data[0] = rs->signedShortValue >> 8;
-					rs->data[1] = rs->signedShortValue & 0xff;
-				}
+				const double volts = voltageRaw * GRID_VOLTAGE_MULTIPLIER;
+				const int32_t deciAmps = volts > 0 ? static_cast<int32_t>(lround(power * 10.0 / volts)) : 0;
+				rs->dataSize = 2;
+				rs->data[0] = static_cast<uint8_t>((deciAmps >> 8) & 0xFF);
+				rs->data[1] = static_cast<uint8_t>(deciAmps & 0xFF);
 			}
-
+			break;
 		}
-		else if (registerAddress == REG_CUSTOM_TOTAL_SOLAR_POWER)
+
+		default:
 		{
-			strcpy(rs->returnDataTypeDesc, MODBUS_RETURN_DATA_TYPE_SIGNED_INT_DESC);
-
-			/*
-			PV if AC coupled is via  PV CT and results are stored in
-			REG_PV_METER_R_TOTAL_ACTIVE_POWER_1
-
-			PV if hybrid is via the individual string readings from within the Alpha, namely
-			REG_INVERTER_HOME_R_PV1_POWER_1
-			REG_INVERTER_HOME_R_PV2_POWER_1
-			REG_INVERTER_HOME_R_PV3_POWER_1
-			REG_INVERTER_HOME_R_PV4_POWER_1
-			REG_INVERTER_HOME_R_PV5_POWER_1
-			REG_INVERTER_HOME_R_PV6_POWER_1
-
-			So essentially to get a solar reading which is safe across all types, we will just add all these up and present as a custom reg
-			*/
-
-
-			uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_PV_METER_R_TOTAL_ACTIVE_POWER_1 >> 8, REG_PV_METER_R_TOTAL_ACTIVE_POWER_1 & 0xff, 0, 2, 0, 0 };
-			result = _modBus->sendModbus(frame, sizeof(frame), rs);
-			if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-			{
-				pvPower = (int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]);
-				uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV1_POWER_1 >> 8, REG_INVERTER_HOME_R_PV1_POWER_1 & 0xff, 0, 2, 0, 0 };
-				result = _modBus->sendModbus(frame, sizeof(frame), rs);
-				if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-				{
-					pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-					uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV2_POWER_1 >> 8, REG_INVERTER_HOME_R_PV2_POWER_1 & 0xff, 0, 2, 0, 0 };
-					result = _modBus->sendModbus(frame, sizeof(frame), rs);
-					if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-					{
-						pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-						uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV3_POWER_1 >> 8, REG_INVERTER_HOME_R_PV3_POWER_1 & 0xff, 0, 2, 0, 0 };
-						result = _modBus->sendModbus(frame, sizeof(frame), rs);
-						if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-						{
-							pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-							uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV4_POWER_1 >> 8, REG_INVERTER_HOME_R_PV4_POWER_1 & 0xff, 0, 2, 0, 0 };
-							result = _modBus->sendModbus(frame, sizeof(frame), rs);
-							if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-							{
-								pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-								uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV5_POWER_1 >> 8, REG_INVERTER_HOME_R_PV5_POWER_1 & 0xff, 0, 2, 0, 0 };
-								result = _modBus->sendModbus(frame, sizeof(frame), rs);
-								if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-								{
-									pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-									uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, REG_INVERTER_HOME_R_PV6_POWER_1 >> 8, REG_INVERTER_HOME_R_PV6_POWER_1 & 0xff, 0, 2, 0, 0 };
-									result = _modBus->sendModbus(frame, sizeof(frame), rs);
-									if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-									{
-										pvPower = pvPower + ((int32_t)(rs->data[0] << 24 | rs->data[1] << 16 | rs->data[2] << 8 | rs->data[3]));
-										rs->signedIntValue = pvPower;
-
-										rs->dataSize = 4;
-										rs->data[0] = rs->signedIntValue >> 24;
-										rs->data[1] = rs->signedIntValue >> 16;
-										rs->data[2] = rs->signedIntValue >> 8;
-										rs->data[3] = rs->signedIntValue & 0xff;
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-
+			// The custom date/time is read from the three time registers in one go.
+			const uint16_t registerAddressToSend = (registerAddress == REG_CUSTOM_SYSTEM_DATE_TIME) ? REG_SYSTEM_INFO_RW_SYSTEM_TIME_YEAR_MONTH : registerAddress;
+			result = readRegisters(registerAddressToSend, rs->registerCount, rs);
+			break;
 		}
-		else
-		{
-			// Normal route, however with a quick check for registers which may need switching
-			switch (registerAddress)
-			{
-			case REG_CUSTOM_SYSTEM_DATE_TIME:
-			{
-				registerAddressToSend = REG_SYSTEM_INFO_RW_SYSTEM_TIME_YEAR_MONTH;
-				break;
-			}
-			default:
-			{
-				registerAddressToSend = registerAddress;
-				break;
-			}
-			}
-
-			if (result == modbusRequestAndResponseStatusValues::preProcessing)
-			{
-				// Generate a frame without CRC (ending 0, 0), sendModbus will do the rest
-				uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, static_cast<uint8_t>(registerAddressToSend >> 8), static_cast<uint8_t>(registerAddressToSend & 0xff), 0, rs->registerCount, 0, 0 };
-
-				// And send to the device, it's all synchronos so by the time we get a response we will know if success or failure
-				result = _modBus->sendModbus(frame, sizeof(frame), rs);
-			}
 		}
 	}
 
@@ -2066,7 +1888,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1W/bit
 			// Minus = feeding, Positive = drawing
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2075,7 +1897,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1W/bit
 			// Minus = feeding, Positive = drawing
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2084,7 +1906,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1W/bit
 			// Minus = feeding, Positive = drawing
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2093,7 +1915,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1W/bit
 			// Minus = feeding, Positive = drawing
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2102,7 +1924,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1var
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2111,7 +1933,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1var
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2120,7 +1942,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1var
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2129,7 +1951,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1var
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2138,7 +1960,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1VA
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2147,7 +1969,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1VA
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2156,7 +1978,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1VA
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2165,7 +1987,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1VA
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2296,7 +2118,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// 1W/bit
 			// Current generation
 			// Positive = PV generating / In theory should never be negative.
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2306,7 +2128,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// 1W/bit
 			// Current generation
 			// Positive = PV generating / In theory should never be negative.
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2316,7 +2138,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// 1W/bit
 			// Current generation
 			// Positive = PV generating / In theory should never be negative.
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2326,7 +2148,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// 1W/bit
 			// Current generation
 			// Positive = PV generating / In theory should never be negative.
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2335,7 +2157,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1var
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2344,7 +2166,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1var
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2353,7 +2175,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1var
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2362,7 +2184,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1var
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2371,7 +2193,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1VA
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2380,7 +2202,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1VA
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2389,7 +2211,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1VA
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2398,7 +2220,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1VA
 			// Always zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -2780,7 +2602,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// Reserve
 			// Zero for me, or warning is actually zero, so I cannot confirm
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -2981,7 +2803,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -2990,7 +2812,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -2999,7 +2821,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3008,7 +2830,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3017,7 +2839,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3026,7 +2848,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3035,7 +2857,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3044,7 +2866,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3053,7 +2875,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3062,7 +2884,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3071,7 +2893,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3080,7 +2902,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// //
 			// Zero for me at present, unable to verify
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3135,7 +2957,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1W/bit
 			// My B3 returns a number I don't recognise.  It's load of house or battery related but doesn't match the web interface
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -3144,7 +2966,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1W/bit
 			// Zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -3153,7 +2975,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1W/bit
 			// Zero for me
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -3162,7 +2984,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1W/bit
 			// My B3 returns 65526.  Or 65.526kW  What the?
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -3217,7 +3039,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 		{
 			// Type: Unsigned Integer
 			// 1W/bit
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3226,7 +3048,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// 1W/bit
 			// Zero for me
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3235,7 +3057,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// 1W/bit
 			// Zero for me
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3243,7 +3065,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 		{
 			// Type: Unsigned Integer
 			// 1W/bit
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3275,7 +3097,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// 1W/bit
 			// Zero for me
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3300,7 +3122,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// 1W/bit
 			// Zero for me
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3325,7 +3147,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// 1W/bit
 			// Zero for me
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3350,7 +3172,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// 1W/bit
 			// Zero for me
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3375,7 +3197,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// 1W/bit
 			// Zero for me
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3400,7 +3222,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// 1W/bit
 			// Zero for me
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3416,7 +3238,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 		{
 			// Type: Unsigned Integer
 			// Reserve
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3424,7 +3246,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 		{
 			// Type: Unsigned Integer
 			// Reserve
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3432,7 +3254,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 		{
 			// Type: Unsigned Integer
 			// Reserve
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3440,7 +3262,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 		{
 			// Type: Unsigned Integer
 			// Reserve
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3630,7 +3452,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// 1W/bit
 			// Always returns zero for me
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3639,7 +3461,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Unsigned Integer
 			// 1W/bit
 			// Returns the PV capacity as defined on the web site
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -3956,7 +3778,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1W/bit Offset: 32000 load<32000
 
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 
 			break;
 		}
@@ -3966,7 +3788,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Integer
 			// 1Var/bit Offset: 32000 load<32000
 
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -4042,7 +3864,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 		{
 			// Type: Unsigned Integer
 			// 1S/bit
-			sprintf(rs->dataValueFormatted, "%u", rs->unsignedIntValue);
+			sprintf(rs->dataValueFormatted, "%lu", static_cast<unsigned long>(rs->unsignedIntValue));
 			break;
 		}
 
@@ -4397,7 +4219,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// Type: Signed Integer
 			// 1W/bit
 			// Current load of house
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 
@@ -4415,8 +4237,8 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 		{
 			// Type: Signed Short
 			// 0.1A
-			// Current amps of Phase A
-			sprintf(rs->dataValueFormatted, "%d", rs->signedShortValue);
+			// Current amps of Phase A (calculated as power / voltage)
+			snprintf(rs->dataValueFormatted, sizeof(rs->dataValueFormatted), "%0.1f", rs->signedShortValue * 0.1);
 			break;
 		}
 
@@ -4426,7 +4248,7 @@ modbusRequestAndResponseStatusValues RegisterHandler::readHandledRegister(uint16
 			// 1W/bit
 			// Current generation
 			// Positive = Load pulling / In theory should never be negative.
-			sprintf(rs->dataValueFormatted, "%d", rs->signedIntValue);
+			sprintf(rs->dataValueFormatted, "%ld", static_cast<long>(rs->signedIntValue));
 			break;
 		}
 		}
@@ -4462,98 +4284,203 @@ void RegisterHandler::createFormattedDateTime(char *target, uint8_t year, uint8_
 
 
 /*
+readRegisters
+
+Function 0x03 for any start address and count (1..MODBUS_MAX_READ_REGISTERS).
+*/
+modbusRequestAndResponseStatusValues RegisterHandler::readRegisters(uint16_t startAddress, uint8_t count, modbusRequestAndResponse* rs)
+{
+	if (count == 0 || count > MODBUS_MAX_READ_REGISTERS)
+	{
+		strcpy(rs->statusMqttMessage, MODBUS_REQUEST_AND_RESPONSE_INVALID_MQTT_PAYLOAD_MQTT_DESC);
+		return modbusRequestAndResponseStatusValues::invalidMQTTPayload;
+	}
+	uint8_t frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, static_cast<uint8_t>(startAddress >> 8), static_cast<uint8_t>(startAddress & 0xff), 0, count, 0, 0 };
+	rs->registerCount = count;
+	const modbusRequestAndResponseStatusValues result = _modBus->sendModbus(frame, sizeof(frame), rs);
+	// A reply shorter than asked for would leave stale bytes to be decoded as data.
+	if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess && rs->dataSize < count * 2)
+	{
+		strcpy(rs->statusMqttMessage, MODBUS_REQUEST_AND_RESPONSE_RESPONSE_TOO_SHORT_MQTT_DESC);
+		strcpy(rs->displayMessage, MODBUS_REQUEST_AND_RESPONSE_RESPONSE_TOO_SHORT_DISPLAY_DESC);
+		return modbusRequestAndResponseStatusValues::responseTooShort;
+	}
+	return result;
+}
+
+modbusRequestAndResponseStatusValues RegisterHandler::readInt32(uint16_t reg, int32_t& out, modbusRequestAndResponse* rs)
+{
+	const auto result = readRegisters(reg, 2, rs);
+	if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
+	{
+		out = static_cast<int32_t>((static_cast<uint32_t>(rs->data[0]) << 24) | (static_cast<uint32_t>(rs->data[1]) << 16)
+								   | (static_cast<uint32_t>(rs->data[2]) << 8) | rs->data[3]);
+	}
+	return result;
+}
+
+modbusRequestAndResponseStatusValues RegisterHandler::readInt16(uint16_t reg, int32_t& out, modbusRequestAndResponse* rs)
+{
+	const auto result = readRegisters(reg, 1, rs);
+	if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
+	{
+		out = static_cast<int16_t>((rs->data[0] << 8) | rs->data[1]);
+	}
+	return result;
+}
+
+modbusRequestAndResponseStatusValues RegisterHandler::readUInt16(uint16_t reg, int32_t& out, modbusRequestAndResponse* rs)
+{
+	const auto result = readRegisters(reg, 1, rs);
+	if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
+	{
+		out = static_cast<uint16_t>((rs->data[0] << 8) | rs->data[1]);
+	}
+	return result;
+}
+
+/*
+readSolarPower
+
+AC-coupled systems report PV through the PV meter CT; hybrids through their own PV strings.
+Adding all of them gives a figure that's right for either.  The six string powers (0x041F-0x0434)
+are read in one request instead of six.
+*/
+modbusRequestAndResponseStatusValues RegisterHandler::readSolarPower(int32_t& watts, modbusRequestAndResponse* rs)
+{
+	static const uint16_t pvPowerRegisters[] = {
+		REG_INVERTER_HOME_R_PV1_POWER_1, REG_INVERTER_HOME_R_PV2_POWER_1, REG_INVERTER_HOME_R_PV3_POWER_1,
+		REG_INVERTER_HOME_R_PV4_POWER_1, REG_INVERTER_HOME_R_PV5_POWER_1, REG_INVERTER_HOME_R_PV6_POWER_1,
+	};
+	constexpr uint16_t blockStart = REG_INVERTER_HOME_R_PV1_POWER_1;
+	constexpr uint8_t blockCount = (REG_INVERTER_HOME_R_PV6_POWER_1 + 2) - REG_INVERTER_HOME_R_PV1_POWER_1;
+
+	int32_t meter = 0;
+	auto result = readInt32(REG_PV_METER_R_TOTAL_ACTIVE_POWER_1, meter, rs);
+	if (result != modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
+	{
+		return result;
+	}
+	result = readRegisters(blockStart, blockCount, rs);
+	if (result != modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
+	{
+		return result;
+	}
+	watts = meter;
+	for (uint16_t reg : pvPowerRegisters)
+	{
+		const uint8_t* p = &rs->data[(reg - blockStart) * 2];
+		watts += static_cast<int32_t>((static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) | (static_cast<uint32_t>(p[2]) << 8) | p[3]);
+	}
+	return result;
+}
+
+// Put a calculated value into rs->data, where the normal decoding below expects it.
+void RegisterHandler::storeInt32(modbusRequestAndResponse* rs, int32_t value)
+{
+	const uint32_t v = static_cast<uint32_t>(value);
+	rs->dataSize = 4;
+	rs->data[0] = static_cast<uint8_t>(v >> 24);
+	rs->data[1] = static_cast<uint8_t>(v >> 16);
+	rs->data[2] = static_cast<uint8_t>(v >> 8);
+	rs->data[3] = static_cast<uint8_t>(v);
+}
+
+/*
 readRawRegister
 
-Sends a basic Read Data Register request to the Alpha system and returns back for the calling function to do onward procesing
+Read rs->registerCount registers and leave the raw bytes for the caller.
 */
 modbusRequestAndResponseStatusValues RegisterHandler::readRawRegister(uint16_t registerAddress, modbusRequestAndResponse* rs)
 {
-	modbusRequestAndResponseStatusValues result = modbusRequestAndResponseStatusValues::preProcessing;
-
-	if (result == modbusRequestAndResponseStatusValues::preProcessing)
-	{
-		// Generate a frame with CRC placeholders of 0, 0 at the end
-		uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_READDATAREGISTER, static_cast<uint8_t>(registerAddress >> 8), static_cast<uint8_t>(registerAddress & 0xff), 0, rs->registerCount, 0, 0 };
-
-		// And send to the device, it's all synchronos so by the time we get a response we will know if success or failure
-		result = _modBus->sendModbus(frame, sizeof(frame), rs);
-	}
-
-	if (result == modbusRequestAndResponseStatusValues::readDataRegisterSuccess)
-	{
-		// Maybe we will want to do something?
-	}
-
-	return result;
+	return readRegisters(registerAddress, rs->registerCount, rs);
 }
 
-
-
-
-
-
-
-
-
 /*
-writeSingleRegister
+writeRawSingleRegister
 
-Sends a basic Write Single Register request to the Alpha system and returns back for the calling function to do onward procesing
+Function 0x06.  (On a SMILE-B3 this has been observed to do nothing; writeRegisters works.)
 */
 modbusRequestAndResponseStatusValues RegisterHandler::writeRawSingleRegister(uint16_t registerAddress, uint16_t value, modbusRequestAndResponse* rs)
 {
-	modbusRequestAndResponseStatusValues result = modbusRequestAndResponseStatusValues::preProcessing;
-
-	if (result == modbusRequestAndResponseStatusValues::preProcessing)
-	{
-		// Generate a frame with CRC placeholders of 0, 0 at the end
-		uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_WRITESINGLEREGISTER, static_cast<uint8_t>(registerAddress >> 8), static_cast<uint8_t>(registerAddress & 0xff), static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xff), 0, 0 };
-
-		// And send to the device, it's all synchronos so by the time we get a response we will know if success or failure
-		result = _modBus->sendModbus(frame, sizeof(frame), rs);
-	}
-
-	if (result == modbusRequestAndResponseStatusValues::writeSingleRegisterSuccess)
-	{
-		// Maybe we will want to do something?
-	}
-
-	return result;
+	uint8_t frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_WRITESINGLEREGISTER, static_cast<uint8_t>(registerAddress >> 8), static_cast<uint8_t>(registerAddress & 0xff),
+						static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xff), 0, 0 };
+	return _modBus->sendModbus(frame, sizeof(frame), rs);
 }
 
+/*
+writeRegisters
 
-
-
-
+Function 0x10 (write multiple registers): count consecutive registers from startAddress in a
+single request.  This is how AlphaESS document dispatch: all nine dispatch registers in one go.
+*/
+modbusRequestAndResponseStatusValues RegisterHandler::writeRegisters(uint16_t startAddress, const uint16_t* values, uint8_t count, modbusRequestAndResponse* rs)
+{
+	constexpr uint8_t MAX_WRITE_REGISTERS = (MODBUS_MAX_FRAME_BYTES - 9) / 2;	// id, fn, addr(2), count(2), bytes, crc(2)
+	if (count == 0 || count > MAX_WRITE_REGISTERS)
+	{
+		strcpy(rs->statusMqttMessage, MODBUS_REQUEST_AND_RESPONSE_INVALID_MQTT_PAYLOAD_MQTT_DESC);
+		return modbusRequestAndResponseStatusValues::invalidMQTTPayload;
+	}
+	uint8_t frame[MODBUS_MAX_FRAME_BYTES];
+	size_t n = 0;
+	frame[n++] = ALPHA_SLAVE_ID;
+	frame[n++] = MODBUS_FN_WRITEDATAREGISTER;
+	frame[n++] = static_cast<uint8_t>(startAddress >> 8);
+	frame[n++] = static_cast<uint8_t>(startAddress & 0xff);
+	frame[n++] = 0;
+	frame[n++] = count;
+	frame[n++] = static_cast<uint8_t>(count * 2);
+	for (uint8_t i = 0; i < count; i++)
+	{
+		frame[n++] = static_cast<uint8_t>(values[i] >> 8);
+		frame[n++] = static_cast<uint8_t>(values[i] & 0xff);
+	}
+	frame[n++] = 0;	// CRC placeholders
+	frame[n++] = 0;
+	rs->registerCount = count;
+	return _modBus->sendModbus(frame, n, rs);
+}
 
 /*
-writeDataRegister
+writeRawDataRegister
 
-Sends a basic Write Data Register request to the Alpha system and returns back for the calling function to do onward procesing
-This expects number of registers (1 for 2 byte registers, 2 for 4 byte registers) in the structure before called
+Writes one 16-bit register (rs->registerCount 1) or one 32-bit value across two (registerCount 2).
 */
 modbusRequestAndResponseStatusValues RegisterHandler::writeRawDataRegister(uint16_t registerAddress, uint32_t value, modbusRequestAndResponse* rs)
 {
-	modbusRequestAndResponseStatusValues result = modbusRequestAndResponseStatusValues::preProcessing;
-	if (result == modbusRequestAndResponseStatusValues::preProcessing)
+	if (rs->registerCount == 1)
 	{
-		if (rs->registerCount == 1)
-		{
-			uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_WRITEDATAREGISTER, static_cast<uint8_t>(registerAddress >> 8), static_cast<uint8_t>(registerAddress & 0xff), 0, rs->registerCount, 2, static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xff), 0, 0 };
-			result = _modBus->sendModbus(frame, sizeof(frame), rs);
-		}
-		else if (rs->registerCount == 2)
-		{
-			uint8_t	frame[] = { ALPHA_SLAVE_ID, MODBUS_FN_WRITEDATAREGISTER, static_cast<uint8_t>(registerAddress >> 8), static_cast<uint8_t>(registerAddress & 0xff), 0, rs->registerCount, 4, static_cast<uint8_t>(value >> 24), static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xff), 0, 0 };
-			result = _modBus->sendModbus(frame, sizeof(frame), rs);
-		}
-		// And now it has been sent to the device, the response is essentially synchronos so by the time we get a response we will know if success or failure
+		const uint16_t v[] = { static_cast<uint16_t>(value & 0xffff) };
+		return writeRegisters(registerAddress, v, 1, rs);
 	}
-
-	if (result == modbusRequestAndResponseStatusValues::writeDataRegisterSuccess)
+	if (rs->registerCount == 2)
 	{
-		// Maybe we will want to do something?
+		const uint16_t v[] = { static_cast<uint16_t>(value >> 16), static_cast<uint16_t>(value & 0xffff) };
+		return writeRegisters(registerAddress, v, 2, rs);
 	}
+	strcpy(rs->statusMqttMessage, MODBUS_REQUEST_AND_RESPONSE_INVALID_MQTT_PAYLOAD_MQTT_DESC);
+	return modbusRequestAndResponseStatusValues::invalidMQTTPayload;
+}
 
-	return result;
+/*
+transactPdu
+
+Send an arbitrary Modbus PDU (function code + data) to the inverter and return its decoded reply.
+Used by the Modbus TCP gateway.  Only functions 0x03, 0x06 and 0x10 are understood by the
+response parser - the gateway refuses anything else before it gets here.
+*/
+modbusRequestAndResponseStatusValues RegisterHandler::transactPdu(const uint8_t* pdu, size_t length, modbusRequestAndResponse* rs)
+{
+	if (length == 0 || length + 3 > MODBUS_MAX_FRAME_BYTES)
+	{
+		strcpy(rs->statusMqttMessage, MODBUS_REQUEST_AND_RESPONSE_INVALID_MQTT_PAYLOAD_MQTT_DESC);
+		return modbusRequestAndResponseStatusValues::invalidMQTTPayload;
+	}
+	uint8_t frame[MODBUS_MAX_FRAME_BYTES];
+	frame[0] = ALPHA_SLAVE_ID;
+	memcpy(&frame[1], pdu, length);
+	frame[length + 1] = 0;
+	frame[length + 2] = 0;
+	return _modBus->sendModbus(frame, length + 3, rs);
 }

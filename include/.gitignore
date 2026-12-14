@@ -1,0 +1,3 @@
+# Local credentials - never commit.  (Kept here as well as in the top-level .gitignore,
+# because the PlatformIO VS Code extension can regenerate that file and drop this rule.)
+secrets.h
