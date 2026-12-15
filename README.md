@@ -1,5 +1,11 @@
-# Alpha2MQTT (A2M)
+# Alpha2MQTT (A2M) - v2 (work in progress)
 ## A smart home interface for AlphaESS solar and battery inverters.
+
+> ### 🚧 This is the v2 development branch - not yet built or tested on hardware
+> It compiles, but has **not** been run on a real ESP32 or inverter yet, and things will change.
+> **To build a working Alpha2MQTT today, use [v1.27](https://github.com/dxoverdy/Alpha2MQTT/tree/v1.27)** (the `master` branch).
+>
+> Feedback, testing reports and pull requests against this `v2` branch are welcome - please open an [issue](https://github.com/dxoverdy/Alpha2MQTT/issues) first for anything large.
 
 > ### Already built an Alpha2MQTT? Looking for the original v1?
 > The original ESP8266 / ESP32 Arduino IDE version (v1.27), with its build guide, Home Assistant and Node-RED files, is preserved unchanged:
@@ -35,7 +41,7 @@ Communication with Alpha2MQTT is via MQTT and can be driven by home integration 
 
 It runs on an ESP32 microcontroller with a TTL to RS485 module such as the MAX3485, and an optional 1.3" SH1106 128x64 OLED.  Firmware is built with [PlatformIO](https://platformio.org/) and, after the first USB flash, updated over WiFi - no more trailing a cable out to the inverter.
 
-> **Version 2 is in development.**  It drops ESP8266 support, moves to PlatformIO, and adds over-the-air updates.  MQTT topics and payloads are being revised and **are not compatible with v1.x** - see [What's changed in v2](#whats-changed-in-v2).  The last ESP8266 release is v1.27 on the `master` branch history.
+> **Version 2 is in development.**  It drops ESP8266 support, moves to PlatformIO, and adds over-the-air updates.  MQTT topics and payloads are being revised and **are not compatible with v1.x** - see [What's changed in v2](#whats-changed-in-v2).  v1.27 (ESP8266 or ESP32) remains on `master`.
 
 Alpha2MQTT honours 1.23 AlphaESS Modbus documentation:
 
