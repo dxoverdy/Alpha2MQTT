@@ -1,6 +1,10 @@
 # Alpha2MQTT (A2M)
 ## A smart home interface for AlphaESS solar and battery inverters.
 
+> **Coming next:** Alpha2MQTT v2 (ESP32, PlatformIO, over-the-air updates) is being developed in the open on the [`v2` branch](https://github.com/dxoverdy/Alpha2MQTT/tree/v2) - not yet ready to build, but feedback and contributions are welcome.  This page and `master` remain the current, working v1.27.
+>
+> **Sister project:** [AlphaRTU2TCP](https://github.com/dxoverdy/AlphaRTU2TCP) turns the inverter's RS485 port into Modbus TCP over WiFi, keeps its cloud connection going and adds a front panel display.
+
 _**NEW!** For a complete accompanying guide to integrating your Alpha2MQTT with Home Assistant on a Raspberry Pi or Virtual Machine, check [here](https://github.com/dxoverdy/Integrating-Alpha2MQTT-with-Home-Assistant)._
 
 ### Supported devices are:
